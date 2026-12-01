@@ -1,6 +1,6 @@
 // Offline support: open instantly from the phone's cache, fetch the newest version in the background,
 // and tell the page when a new version has arrived so it can offer a reload.
-const CACHE = 'liftbook-v6';
+const CACHE = 'liftbook-v8';
 // exercise pictures never change, so they live in their own cache that survives app updates
 const IMG_CACHE = 'liftbook-img';
 const PIC_LIB = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/';

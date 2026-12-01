@@ -1335,6 +1335,8 @@ function phFinish(force) {
   }
   if (!out.length) { toast('Tick off at least one exercise first'); return; }
   PH().active = null; db.rest = null; save(); render(); renderRest();
+  coachLog('physio', {id: a.id, date: a.date, gym: a.gym, start: a.start, end: Date.now(), program: PH().programs?.find?.(p => p.id === a.progId)?.name || a.progId,
+    exercises: out.map(o => ({name: exLabel(o.it, o.e.vid), sets: phText(o.e), badge: o.badge || ''}))});
   // each exercise can be marked as an off day here (a low one is spotted on its own)
   openSheet(`<h3>Physio done 💪</h3><div class="pr-list offlist">${out.map(o => {
       const why = phOffFlags(phLog(o.it, phVid(o.it, o.e.vid))).get(o.e);
@@ -2001,6 +2003,8 @@ function commitFinish(s, kept) {
   const vol = s.entries.reduce((a, en) => a + en.sets.reduce((b, st) => b + num(st.w) * num(st.r), 0), 0);
   // exercises clearly below your usual today: next time starts from the session before, unless you say it was fine
   const low = s.entries.filter(en => offWhy(s, en) === 'auto');
+  coachLog('gym', {id: s.id, date: s.date, gym: s.gym, start: s.start, end: s.end, mins, sets, vol: Math.round(vol),
+    groups: s.groups, exercises: s.entries.map(en => ({name: exLabel(getEx(en.exId), en.vid), sets: setsText(en.sets), pr: !!en.pr}))});
   const lowHtml = low.length ? `<div class="pick-sec">Below your usual today</div><div class="pr-list offlist">${low.map(en => `<div class="row-item"><div class="grow"><div class="t">${esc(exLabel(getEx(en.exId), en.vid))}</div>
       <div class="s">${esc(setsText(en.sets))} — next time starts from your previous level.</div></div><button class="mini" data-act="off-set" data-s="${s.id}" data-e="${en.id}">It was fine</button></div>`).join('')}</div>` : '';
   openSheet(`<h3>Workout done 💪</h3>
@@ -2526,7 +2530,7 @@ document.addEventListener('visibilitychange', () => {
 // 💬 in the top bar: type or dictate feedback. It goes to the PRIVATE GitHub repo MoonMoneyDuck/app-data as
 // liftbook/feedback/<time>.md, where Claude reads it. The key (fine-grained token, app-data only) lives only in
 // localStorage 'liftbook.fbkey' — not in this public code, not in the backup file. No signal = queued, sent later.
-const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v11';
+const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v12';
 const fbQueue = () => { try { return JSON.parse(localStorage.getItem(FB_Q)) || []; } catch { return []; } };
 const fbSetQueue = q => localStorage.setItem(FB_Q, JSON.stringify(q));
 function fbContext() {
@@ -2545,15 +2549,16 @@ async function fbFlush(loud) {
   fbBusy = true;
   try {
     for (let f; (f = fbQueue()[0]); ) {   // oldest first, until empty (also picks up items added while sending)
-      const body = `# Liftbook feedback — ${f.when}\n\n${f.text}\n\n---\n- Where: ${f.ctx}\n- App: Liftbook ${f.v}\n`;
-      const r = await fetch(`https://api.github.com/repos/${FB_REPO}/contents/liftbook/feedback/${f.id}.md`, {method: 'PUT',
-        headers: {Authorization: 'Bearer ' + key, Accept: 'application/vnd.github+json'}, body: JSON.stringify({message: 'Liftbook feedback', content: b64(body)})});
+      const body = f.body ?? `# Liftbook feedback — ${f.when}\n\n${f.text}\n\n---\n- Where: ${f.ctx}\n- App: Liftbook ${f.v}\n`;
+      const path = f.path || `liftbook/feedback/${f.id}.md`;
+      const r = await fetch(`https://api.github.com/repos/${FB_REPO}/contents/${path}`, {method: 'PUT',
+        headers: {Authorization: 'Bearer ' + key, Accept: 'application/vnd.github+json'}, body: JSON.stringify({message: f.msg || 'Liftbook feedback', content: b64(body)})});
       // 422 "sha wasn't supplied" = that file is already there (sent before, but the answer got lost); other 422s are errors
       const dup = r.status === 422 && /sha/i.test(await r.text().catch(() => ''));
       if (!r.ok && !dup) throw new Error(r.status === 401 ? 'the key is wrong or expired' : 'GitHub ' + r.status);
       fbSetQueue(fbQueue().filter(x => x.id !== f.id));
     }
-    if (loud) toast('Feedback sent to Claude ✓');
+    if (loud) toast('Sent to Claude ✓');
   } catch (e) { if (loud) toast('Saved on the phone, will send later (' + (e.message || e) + ')'); }
   finally { fbBusy = false; }
 }
@@ -2568,6 +2573,17 @@ function feedbackSheet() {
     <details style="margin-top:16px"><summary class="explain">Key: ${key ? 'set ✓' : 'not set'}</summary>
       <label class="field" style="margin-top:8px"><span>GitHub key (app-data repo only)</span><input id="fbKey" type="password" autocomplete="off" placeholder="${key ? 'paste to replace' : 'github_pat_…'}"></label>
       <button class="btn block" data-act="fb-key">Save key</button></details>`);
+}
+// Coach check-ins (v12): a finished workout or physio session also queues a small summary for Claude
+// (liftbook/workouts/<date>-<id>.json in app-data), so the PC coach knows you trained without a USB cable.
+// Same key and queue as feedback; nothing is sent while the key is not set.
+function coachLog(kind, x) {
+  try {
+    const item = {id: 'w' + x.id, path: `liftbook/workouts/${x.date}-${x.id}.json`, msg: 'Liftbook workout',
+      body: JSON.stringify({kind, ...x, app: APP_V, sent: new Date().toISOString()}, null, 1) + '\n'};
+    fbSetQueue([...fbQueue().filter(q => q.id !== item.id), item]);
+    fbFlush();
+  } catch (e) { console.warn('coachLog', e); }
 }
 addEventListener('online', () => fbFlush());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fbFlush(); });
