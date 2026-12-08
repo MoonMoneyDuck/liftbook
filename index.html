@@ -2530,7 +2530,7 @@ document.addEventListener('visibilitychange', () => {
 // 💬 in the top bar: type or dictate feedback. It goes to the PRIVATE GitHub repo MoonMoneyDuck/app-data as
 // liftbook/feedback/<time>.md, where Claude reads it. The key (fine-grained token, app-data only) lives only in
 // localStorage 'liftbook.fbkey' — not in this public code, not in the backup file. No signal = queued, sent later.
-const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v12';
+const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v13';
 const fbQueue = () => { try { return JSON.parse(localStorage.getItem(FB_Q)) || []; } catch { return []; } };
 const fbSetQueue = q => localStorage.setItem(FB_Q, JSON.stringify(q));
 function fbContext() {
@@ -2549,6 +2549,7 @@ async function fbFlush(loud) {
   fbBusy = true;
   try {
     for (let f; (f = fbQueue()[0]); ) {   // oldest first, until empty (also picks up items added while sending)
+      if (f.full) { await fbSendFull(key); fbSetQueue(fbQueue().filter(x => x.id !== f.id)); continue; }
       const body = f.body ?? `# Liftbook feedback — ${f.when}\n\n${f.text}\n\n---\n- Where: ${f.ctx}\n- App: Liftbook ${f.v}\n`;
       const path = f.path || `liftbook/feedback/${f.id}.md`;
       const r = await fetch(`https://api.github.com/repos/${FB_REPO}/contents/${path}`, {method: 'PUT',
@@ -2574,6 +2575,24 @@ function feedbackSheet() {
       <label class="field" style="margin-top:8px"><span>GitHub key (app-data repo only)</span><input id="fbKey" type="password" autocomplete="off" placeholder="${key ? 'paste to replace' : 'github_pat_…'}"></label>
       <button class="btn block" data-act="fb-key">Save key</button></details>`);
 }
+// Full copy for Health Hub (v13): after Finish the whole database goes to app-data health/liftbook.json, the file
+// the PC (health-sync) and the Health Hub app already read. Built when it is sent, so it is always the newest.
+const FULL_PATH = 'health/liftbook.json';
+async function fbSendFull(key) {
+  if (!db.sessions.some(x => x.done)) return;   // empty / fresh install: never overwrite the good copy
+  const h = {Authorization: 'Bearer ' + key, Accept: 'application/vnd.github+json'};
+  const ls = await fetch(`https://api.github.com/repos/${FB_REPO}/contents/health`, {headers: h});
+  if (!ls.ok) throw new Error(ls.status === 401 ? 'the key is wrong or expired' : 'GitHub ' + ls.status);
+  const cur = (await ls.json()).find(x => x.path === FULL_PATH);
+  const p = n => String(n).padStart(2, '0'), d = new Date();
+  const at = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  const copy = {...db, _meta: {source: 'Liftbook on the phone (sent on Finish)', at, workouts: db.sessions.filter(x => x.done).length, app: APP_V}};
+  const r = await fetch(`https://api.github.com/repos/${FB_REPO}/contents/${FULL_PATH}`, {method: 'PUT', headers: h,
+    body: JSON.stringify({message: 'Liftbook full copy', content: b64(JSON.stringify(copy)), ...(cur ? {sha: cur.sha} : {})})});
+  if (!r.ok) throw new Error(r.status === 401 ? 'the key is wrong or expired' : 'GitHub ' + r.status);
+  localStorage.setItem('liftbook.fullSent', at);
+}
+function queueFull() { fbSetQueue([...fbQueue().filter(q => q.id !== 'full'), {id: 'full', full: true}]); }
 // Coach check-ins (v12): a finished workout or physio session also queues a small summary for Claude
 // (liftbook/workouts/<date>-<id>.json in app-data), so the PC coach knows you trained without a USB cable.
 // Same key and queue as feedback; nothing is sent while the key is not set.
@@ -2582,9 +2601,12 @@ function coachLog(kind, x) {
     const item = {id: 'w' + x.id, path: `liftbook/workouts/${x.date}-${x.id}.json`, msg: 'Liftbook workout',
       body: JSON.stringify({kind, ...x, app: APP_V, sent: new Date().toISOString()}, null, 1) + '\n'};
     fbSetQueue([...fbQueue().filter(q => q.id !== item.id), item]);
+    queueFull();
     fbFlush();
   } catch (e) { console.warn('coachLog', e); }
 }
+// first start of v13: send the full copy once, so the PC catches up without waiting for the next workout
+if (!localStorage.getItem('liftbook.fullSent') && localStorage.getItem(FB_KEY)) { queueFull(); setTimeout(() => fbFlush(), 4000); }
 addEventListener('online', () => fbFlush());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) fbFlush(); });
 
