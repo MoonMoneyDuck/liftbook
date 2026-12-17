@@ -292,6 +292,11 @@ div.lthumb{border:1px dashed var(--line)}
 .offnote{display:block;margin:0 0 6px;color:var(--muted);font-size:13px}
 .mini{display:inline-block;margin-left:6px;padding:2px 9px;border-radius:8px;background:var(--surface-3);color:var(--text);font-size:12px;font-weight:800;vertical-align:1px}
 .mini:disabled{opacity:.6}
+.plan{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 4px;font-size:13px;color:var(--muted)}
+.plan b{color:var(--text)}
+.plan .mini{flex:none;padding:7px 12px;font-size:13px;margin:0}
+.chkline{display:flex;gap:10px;align-items:center;margin:14px 0 4px;font-size:15px}
+.chkline input{width:22px;height:22px;flex:none;accent-color:var(--accent)}
 .tag-off{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:6px;background:var(--surface-3);color:var(--text-2);font-size:11px;font-weight:800;vertical-align:1px}
 .prow{padding:4px 4px 4px 12px;gap:4px}
 .prow .grow{display:block;text-align:left;padding:6px 0}
@@ -524,7 +529,7 @@ async function importKeep() {
   db.exercises = exercises; db.sessions = [...keep, ...mine]; db.keepV2 = true;
   if (ui.sheetOpen) closeSheet();
   if (ui.tab === 'detail') { leaveDetail(); ui.tab = 'exercises'; }
-  addCableRow(); applyPics(); computeFactors(); recomputePRs(); save(); render(); renderRest();
+  addCableRow(); seedPrograms(); applyPics(); computeFactors(); recomputePRs(); save(); render(); renderRest();
   toast(`Imported ${keep.length} workouts from Google Keep`);
 }
 // newest logged date per exercise (cached until the next save)
@@ -730,10 +735,12 @@ function renderStart() {
     return `<button class="gbtn" data-act="pick" data-g="${id}" aria-pressed="${ui.pick.has(id)}"><b>${name}</b><small>${lt ? agoText(lt) : '—'}</small></button>`;
   }).join('');
   const recent = db.sessions.filter(s => s.done && s.gym === db.settings.gym).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
+  const ps = progs(), nx = progNext();
+  const progBtns = ps.map(p => { const L = progLast(p.id); return `<button class="gbtn" data-act="prog" data-p="${p.id}" aria-pressed="${p === nx}"><b>${esc(p.name)}</b><small>${p === nx ? 'next · ' : ''}${L ? agoText(L.date) : 'not done yet'}</small></button>`; }).join('');
   return `${modeSeg()}
     <h1>What are we hitting?</h1>
     ${gymSeg()}
-    <p class="sub">Pick one or more muscle groups.</p>
+    ${ps.length ? `<div class="groups">${progBtns}</div><p class="sub" style="margin-top:14px">Or pick muscle groups yourself.</p>` : '<p class="sub">Pick one or more muscle groups.</p>'}
     <div class="groups">${btns}</div>
     <button class="btn primary block" data-act="start" ${ui.pick.size ? '' : 'disabled'}>Start workout</button>
     ${recent.length ? `<h2>Recent</h2><div class="list">${recent.map(sessionCard).join('')}</div>` : ''}`;
@@ -758,13 +765,14 @@ function renumber(s) {
 }
 function renderSession(s) {
   renumber(s);
-  const title = s.groups.map(gName).join(' + ') || 'Workout';
+  const P = progOf(s.prog), title = P ? P.name : s.groups.map(gName).join(' + ') || 'Workout';
   const cards = s.entries.map(en => exerciseCard(s, en)).join('');
   return `
     <div class="sess-head">
       <div><h1>${esc(title)}</h1><div class="meta">${esc(gymName(s.gym))} · ${fmtDate(s.date, true)} · <span id="elapsed" class="num">0:00</span><span id="left" class="num"></span></div></div>
       <button class="btn primary small" data-act="finish">Finish</button>
     </div>
+    ${P?.note ? `<div class="hint" style="margin-bottom:12px">${esc(P.note)}</div>` : ''}
     ${cards || `<div class="card empty" style="margin-bottom:12px">Add your first exercise. The order you add them in is the order the app assumes you did them — you can move them later.</div>`}
     <button class="add-ex" data-act="add-ex">${ICON.plus} Add exercise</button>
     ${s.entries.length ? `<button class="btn primary block" style="margin-top:14px" data-act="finish">${db.editBackup?.id === s.id ? 'Save changes' : 'Finish workout'}</button>` : ''}
@@ -773,7 +781,7 @@ function renderSession(s) {
 function exerciseCard(s, en) {
   const ex = getEx(en.exId) || {name: 'Deleted exercise', groupId: ''};
   const k = slot(en), kw = workSlot(s, en), vars = varsOf(ex), vid = vars.length ? vidOf(ex, en.vid) : undefined;
-  const mach = machOf(ex, en.mach), sug = getEx(en.exId) ? suggest(en.exId, kw, s.id, vid, mach) : null;
+  const mach = machOf(ex, en.mach), sug = getEx(en.exId) ? suggest(en.exId, kw, s.id, vid, mach) : null, sl = progSlot(s, en);
   let hint;
   if (!sug) hint = `<div class="hint">First time logging this one${vid ? ` (${esc(varName(ex, vid))})` : ''} — find a good working weight.</div>`;
   else {
@@ -818,6 +826,7 @@ function exerciseCard(s, en) {
       ${getEx(en.exId) ? `<button class="icon-btn" data-act="ex-hist" data-x="${en.exId}" data-v="${vid || ''}" aria-label="History and stats">${ICON.chart}</button>` : ''}
       <button class="icon-btn" data-act="ex-menu" data-en="${en.id}" aria-label="Options">${ICON.dots}</button>
     </div>
+    ${sl ? `<div class="plan"><span>Plan <b class="num">${sl.sets} × ${esc(sl.reps)}</b>${sl.note ? ' · ' + esc(sl.note) : ''}</span><button class="mini" data-act="swap" data-en="${en.id}">⇄ Swap</button></div>` : ''}
     ${chips}
     ${machChips}
     ${hint}
@@ -839,7 +848,7 @@ function sessionCard(s) {
   }).join('');
   const groups = s.groups.length ? s.groups : [...new Set(s.entries.map(en => getEx(en.exId)?.groupId).filter(Boolean))];
   return `<button class="hcard" data-act="session" data-s="${s.id}">
-    <div class="top-line"><span class="date">${fmtDate(s.date, true)}${ui.viewGym === 'all' && s.gym ? ` <small style="color:var(--muted);font-weight:600">· ${esc(gymName(s.gym))}</small>` : ''}</span><span class="chip">${esc(groups.map(gName).join(' + '))}</span></div>
+    <div class="top-line"><span class="date">${fmtDate(s.date, true)}${ui.viewGym === 'all' && s.gym ? ` <small style="color:var(--muted);font-weight:600">· ${esc(gymName(s.gym))}</small>` : ''}</span><span class="chip">${esc(progOf(s.prog)?.name || groups.map(gName).join(' + '))}</span></div>
     <ol>${items}</ol></button>`;
 }
 function gymChips() {
@@ -1223,6 +1232,126 @@ function addCableRow() {
     db.exercises.push({id: uid(), groupId: 'back', name: 'Cable Row', gym, notes: '', inc: 2.5, img: 'Seated_Cable_Rows'});
   db.cableRowV6 = true; save();
 }
+/* ============ v14: programs (Push A, Pull A, Push B, Pull B) ============ */
+// db.programs = [{id, name, groups, note, physio, slots: [{id, sets, reps, note, opts: [[groupId, name, variant?], …]}]}].
+// A slot is one place in the workout. opts[0] is the plan, the others are swaps for when the machine is taken.
+// Options are names, found at the workout's gym when it starts (copied from another gym, or created, when missing there).
+// Entries started from a program keep `slot`; sessions keep `prog`. Shoulders + legs stay in Physio mode.
+const PROG_SEED = [
+  {id: 'pushA', name: 'Push A', groups: ['chest', 'triceps'], physio: true, note: '🩺 Shoulders first, in Physio mode: side raise + Jay Cutler shoulder press, 3 sets each.', slots: [
+    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['chest', 'Incline Press Machine'], ['chest', 'Incline Press Machine (the other one)'], ['chest', 'Machine Press'], ['chest', 'Incline Bench Press']]},
+    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['chest', 'Pec Deck'], ['chest', 'Fly Machine'], ['chest', 'Cable Fly – Highest Pulley'], ['chest', 'Low Cable Fly']]},
+    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['triceps', 'Overhead Cable Extension – Low'], ['triceps', 'Triceps Extension'], ['triceps', 'Rope Pushdown']]}]},
+  {id: 'pullA', name: 'Pull A', groups: ['back', 'reardelts', 'biceps'], note: 'Width day: lats.', slots: [
+    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['back', 'Pull down', 'V-grib'], ['back', 'Pull down', 'Wide grip'], ['back', 'Wide-Grip Pulldown'], ['back', 'Pulldown Variation']]},
+    {sets: 2, reps: '8–12', note: '1 rep in reserve', opts: [['back', 'Iso-Lateral Low Row'], ['back', 'Iso-Lateral Row Machine'], ['back', 'Chest-Supported Row'], ['back', 'Meadows Row']]},
+    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['back', 'Straight-Arm Pulldown', 'Wide grip'], ['back', 'Straight-Arm Pulldown', 'Rope']]},
+    {sets: 2, reps: '12–20', note: '⚠ only if Nicklas says OK · last set to failure', opts: [['reardelts', 'Rear Delt Fly Machine'], ['reardelts', 'Face Pull'], ['reardelts', 'Rear Delt Fly']]},
+    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['biceps', 'Biceps Curl Machine'], ['biceps', 'Behind-the-Back Cable Curl'], ['biceps', 'Cable Hammer Curl']]}]},
+  {id: 'pushB', name: 'Push B', groups: ['chest', 'triceps'], physio: true, note: '🩺 Shoulders first, in Physio mode: side raise + Jay Cutler shoulder press, 3 sets each.', slots: [
+    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['chest', 'Machine Press'], ['chest', 'Bench Press'], ['chest', 'Incline Press Machine']]},
+    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['chest', 'Pec Deck'], ['chest', 'Fly Machine'], ['chest', 'Cable Fly – Highest Pulley'], ['chest', 'Low Cable Fly']]},
+    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['triceps', 'Triceps Extension'], ['triceps', 'Rope Pushdown'], ['triceps', 'Overhead Cable Extension – Low']]}]},
+  {id: 'pullB', name: 'Pull B', groups: ['back', 'reardelts', 'biceps', 'abs'], note: 'Thickness day: upper back + rear delts.', slots: [
+    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['back', 'Iso-Lateral High Row'], ['back', 'Chest-Supported Row'], ['back', 'Iso-Lateral Row Machine']]},
+    {sets: 2, reps: '8–12', note: 'mid height, elbows wide (~60°), overhand grip · 1 rep in reserve', opts: [['back', 'Cable Row'], ['back', 'Chest-Supported Row'], ['back', 'Iso-Lateral High Row'], ['back', 'Single-Arm Cable Row']]},
+    {sets: 2, reps: '12–20', note: '⚠ only if Nicklas says OK · last set to failure', opts: [['reardelts', 'Rear Delt Fly Machine'], ['reardelts', 'Face Pull'], ['reardelts', 'Rear Delt Fly']]},
+    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['biceps', 'Behind-the-Back Cable Curl'], ['biceps', 'Biceps Curl Machine'], ['biceps', 'Cable Hammer Curl']]},
+    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['abs', 'Cable Crunch'], ['abs', 'Abdominal Crunch Bench']]}]}];
+function seedPrograms() {
+  if (db.progV14 || readOnly) return;
+  db.programs = PROG_SEED.map(p => ({...p, groups: [...p.groups], slots: p.slots.map((sl, i) => ({id: p.id + '-' + (i + 1), ...sl, opts: sl.opts.map(o => [...o])}))}));
+  db.progV14 = true; save();
+}
+const progs = () => db.programs || [];
+const progOf = id => progs().find(p => p.id === id);
+const progSlot = (s, en) => en.slot ? progOf(s?.prog)?.slots.find(sl => sl.id === en.slot) : undefined;
+const optLabel = o => o[1] + (o[2] ? ' · ' + o[2] : '');
+const optVid = (ex, o) => o[2] ? varsOf(ex).find(v => flat(v.name) === flat(o[2]))?.id : undefined;
+// the exercise for a program option at gym g (create: copy it from another gym, or make a new one)
+function progEx(o, g, create) {
+  const [grp, name] = o, same = e => e.groupId === grp && flat(e.name) === flat(name);
+  const ex = db.exercises.find(e => same(e) && e.gym === g) || db.exercises.find(e => same(e) && !e.gym);
+  if (ex || !create) return ex;
+  const src = db.exercises.filter(same).sort(byRecent)[0];
+  if (src) return gymCopy(src, g);
+  const nx = {id: uid(), groupId: grp, name, gym: g, notes: '', inc: 2.5};
+  db.exercises.push(nx); autoPic(nx); return nx;
+}
+const newer = (a, b) => !b || a.date > b.date || (a.date === b.date && (a.end || a.start || 0) > (b.end || b.start || 0));
+function progLast(pid) { let d = null; for (const s of db.sessions) if (s.done && s.prog === pid && newer(s, d)) d = s; return d; }
+// next in the rotation = the program after the one done last
+function progNext() {
+  const ps = progs(); let last = null, li = -1;
+  ps.forEach((p, i) => { const s = progLast(p.id); if (s && newer(s, last)) { last = s; li = i; } });
+  return ps.length ? ps[(li + 1) % ps.length] : null;
+}
+function progStart(pid) {
+  const p = progOf(pid), g = db.settings.gym; if (!p) return;
+  if (getActive()) { toast('Finish the gym workout first'); return; }
+  if (PH().active) { toast('Finish the physio session first'); return; }
+  const s = {id: uid(), date: today(), gym: g, groups: [...p.groups], prog: p.id, start: Date.now(), done: false, entries: []};
+  db.sessions.push(s); db.active = s.id;
+  for (const sl of p.slots) {
+    const o = sl.opts[0]; if (!o) continue;
+    const ex = progEx(o, g, true), en = makeEntry(s, ex.id, optVid(ex, o), sl.sets);
+    en.slot = sl.id; s.entries.push(en);
+  }
+  ui.pick.clear(); save(); closeSheet(); render(); window.scrollTo(0, 0);
+}
+// push days: the physio's shoulder work comes first, as its own session in Physio mode
+function progAsk(pid) {
+  const p = progOf(pid); if (!p) return;
+  const sh = p.physio && PH().programs.find(x => /shoulder|skulder/i.test(x.name));
+  if (!sh || phLastDate(sh) === today()) { progStart(pid); return; }
+  openSheet(`<h3>${esc(p.name)}</h3><p class="explain">${esc(p.note)}</p>
+    <button class="btn primary block" data-act="prog-phys" data-p="${sh.id}">Start physio ${esc(sh.name.toLowerCase())} first</button>
+    <button class="btn block" style="margin-top:8px" data-act="prog-go" data-p="${p.id}">Go straight to ${esc(p.name)}</button>
+    <p class="explain" style="font-size:13px;margin:12px 0 0">After "Finish session" you land back here: tap ${esc(p.name)} again.</p>`);
+}
+// ⇄ Swap: the slot's planned swaps first, then any exercise for the same muscle (search = all)
+function swapSheet(enId) {
+  const s = getActive(), en = s?.entries.find(e => e.id === enId); if (!en) return;
+  const sl = progSlot(s, en), cur = getEx(en.exId), grp = cur?.groupId || sl?.opts[0]?.[0];
+  const opts = (sl?.opts || []).map((o, i) => {
+    const ex = progEx(o, s.gym), on = !!ex && ex.id === en.exId && (!o[2] || optVid(ex, o) === vidOf(ex, en.vid)), last = ex && lastDates()[ex.id];
+    return `<button class="row-item" data-act="swap-to" data-en="${en.id}" data-o="${i}" ${on ? 'disabled style="opacity:.45"' : ''}>${ex ? listThumb(ex, optVid(ex, o)) : '<div class="lthumb"></div>'}
+      <div class="grow"><div class="t">${esc(optLabel(o))}</div><div class="s">${on ? 'doing it now' : (i === 0 ? 'the plan · ' : '') + (ex ? (last ? 'last ' + fmtDate(last) : 'not logged yet') : 'new here — will be added')}</div></div></button>`;
+  }).join('');
+  openSheet(`<h3>Swap ${esc(exLabel(cur, en.vid))}</h3>
+    ${opts ? `<div class="pick-sec">Planned swaps</div><div class="list">${opts}</div>` : ''}
+    <div class="pick-sec">Other ${esc(gName(grp).toLowerCase())} exercises</div>
+    <input class="search" type="search" placeholder="Search all exercises" data-act-input="swapsearch" data-en="${en.id}" style="margin-top:0">
+    <div id="swaplist">${swapList(en, '')}</div>
+    ${sl ? `<label class="chkline"><input type="checkbox" id="swapPlan"><span>Also make it the plan for ${esc(progOf(s.prog).name)} from now on</span></label>` : ''}
+    <p class="explain" style="font-size:13px;margin:8px 0 0">Sets you already ticked stay; the new exercise then comes right after.</p>`);
+}
+function swapList(en, q) {
+  const s = getActive(), grp = getEx(en.exId)?.groupId;
+  const planned = new Set(q ? [] : (progSlot(s, en)?.opts || []).map(o => progEx(o, s.gym)?.id).filter(Boolean));   // already listed above
+  const ok = e => e.id !== en.exId && !planned.has(e.id) && (q ? hits(e.name + ' ' + gName(e.groupId) + ' ' + gymName(e.gym), q) : e.groupId === grp && (!e.gym || e.gym === s.gym));
+  const list = db.exercises.filter(ok).sort(byRecent).slice(0, q ? 30 : 15);
+  return list.length ? `<div class="list">${list.map(e => { const last = lastDates()[e.id]; return `<button class="row-item" data-act="swap-to" data-en="${en.id}" data-x="${e.id}">${listThumb(e)}
+    <div class="grow"><div class="t">${esc(e.name)}</div><div class="s">${e.gym && e.gym !== s.gym ? esc(gymName(e.gym)) + ' · ' : ''}${last ? 'last ' + fmtDate(last) : 'not logged yet'}</div></div></button>`; }).join('')}</div>`
+    : '<div class="empty">No match.</div>';
+}
+function doSwap(el) {
+  const s = getActive(), en = s?.entries.find(e => e.id === el.dataset.en); if (!en) return;
+  const sl = progSlot(s, en), plan = !!$('#swapPlan')?.checked;
+  let ex, vid, o;
+  if (el.dataset.o != null && sl) { o = sl.opts[+el.dataset.o]; if (!o) return; ex = progEx(o, s.gym, true); vid = optVid(ex, o); }
+  else { ex = getEx(el.dataset.x); if (!ex) return; if (ex.gym && ex.gym !== s.gym) ex = gymCopy(ex, s.gym); o = [ex.groupId, ex.name]; }
+  if (ex.id === en.exId && (vid ?? startVid(ex.id, s)) === en.vid) { closeSheet(); toast('That is the one you are doing'); return; }
+  if (plan && sl) sl.opts = [o, ...sl.opts.filter(x => !(x[0] === o[0] && flat(optLabel(x)) === flat(optLabel(o))))];
+  // sets already ticked stay on the old exercise; the new one gets the sets that are left
+  const done = en.sets.filter(st => st.done).length, i = s.entries.indexOf(en);
+  const fresh = makeEntry(s, ex.id, vid, Math.max(1, en.sets.length - done));
+  if (sl) fresh.slot = sl.id;
+  if (done) { en.sets = en.sets.filter(st => st.done); s.entries.splice(i + 1, 0, fresh); } else s.entries[i] = fresh;
+  save(); closeSheet(); render(); toast(`Swapped to ${exLabel(ex, fresh.vid)}${plan && sl ? ' · plan updated' : ''}`);
+  requestAnimationFrame(() => $('#card-' + fresh.id)?.scrollIntoView({behavior: 'smooth', block: 'center'}));
+}
+
 // give exercises their standard picture (only ones that never had one, so a removed or changed picture stays that way)
 function applyPics() {
   if (readOnly) return;
@@ -1967,17 +2096,32 @@ function sessionSheet(s) {
 }
 
 /* ============ actions ============ */
+// an exercise from another gym becomes gym g's own copy (found by name if it is already there)
+function gymCopy(ex, g) {
+  const base = ex.gym === 'other' ? ex.name.replace(/ \((Manna|Hals|FW|Greece)\)$/, '') : ex.name;
+  let mine = db.exercises.find(e => e.gym === g && e.groupId === ex.groupId && e.name.toLowerCase() === base.toLowerCase());
+  if (!mine) { mine = {...ex, id: uid(), gym: g, name: base, notes: ''}; if (ex.variants) mine.variants = ex.variants.map(v => ({...v}));
+    delete mine.machines;   // v7: machines belong to the other gym
+    // your own picture is a photo of the other gym's machine (and belongs to that exercise): the copy doesn't take it
+    for (const o of [mine, ...varsOf(mine)]) if (String(o.img).startsWith('own:')) delete o.img;
+    db.exercises.push(mine); toast(`Added ${mine.name} to ${gymName(g)}`); }
+  return mine;
+}
 function startSession() {
   const s = {id: uid(), date: today(), gym: db.settings.gym, groups: GROUPS.map(g => g[0]).filter(g => ui.pick.has(g)), start: Date.now(), done: false, entries: []};
   db.sessions.push(s); db.active = s.id; ui.pick.clear(); save(); render();
 }
-function addEntry(exId) {
-  const s = getActive(), vid = startVid(exId, s);
-  const sug = suggest(exId, 1, s.id, vid);   // as many sets as the session the suggestion is based on
-  const n = sug ? Math.max(1, sug.last.en.sets.filter(x => x.done).length) : 3;
+// a new workout entry: the variant done last time (or vid), n sets (default: as many as the session the suggestion is based on)
+function makeEntry(s, exId, vid, n) {
+  vid ??= startVid(exId, s);
+  if (n == null) { const sug = suggest(exId, 1, s.id, vid); n = sug ? Math.max(1, sug.last.en.sets.filter(x => x.done).length) : 3; }
   const en = {id: uid(), exId, note: '', sets: Array.from({length: n}, () => ({w: '', r: '', done: false}))};
   if (vid) en.vid = vid;
   const lm = machOf(getEx(exId), logOf(exId, s.id, s.date)[0]?.en.mach); if (lm) en.mach = lm;   // v7: same machine as last time
+  return en;
+}
+function addEntry(exId) {
+  const s = getActive(), en = makeEntry(s, exId);
   s.entries.push(en); save(); closeSheet(); render();
   requestAnimationFrame(() => $('#card-' + en.id)?.scrollIntoView({behavior: 'smooth', block: 'center'}));
 }
@@ -2004,7 +2148,7 @@ function commitFinish(s, kept) {
   // exercises clearly below your usual today: next time starts from the session before, unless you say it was fine
   const low = s.entries.filter(en => offWhy(s, en) === 'auto');
   coachLog('gym', {id: s.id, date: s.date, gym: s.gym, start: s.start, end: s.end, mins, sets, vol: Math.round(vol),
-    groups: s.groups, exercises: s.entries.map(en => ({name: exLabel(getEx(en.exId), en.vid), sets: setsText(en.sets), pr: !!en.pr}))});
+    groups: s.groups, prog: progOf(s.prog)?.name, exercises: s.entries.map(en => ({name: exLabel(getEx(en.exId), en.vid), sets: setsText(en.sets), pr: !!en.pr}))});
   const lowHtml = low.length ? `<div class="pick-sec">Below your usual today</div><div class="pr-list offlist">${low.map(en => `<div class="row-item"><div class="grow"><div class="t">${esc(exLabel(getEx(en.exId), en.vid))}</div>
       <div class="s">${esc(setsText(en.sets))} — next time starts from your previous level.</div></div><button class="mini" data-act="off-set" data-s="${s.id}" data-e="${en.id}">It was fine</button></div>`).join('')}</div>` : '';
   openSheet(`<h3>Workout done 💪</h3>
@@ -2042,7 +2186,7 @@ $('#importFile').addEventListener('change', async ev => {
     if (!ok) throw new Error('bad');
     confirmSheet('Replace all data?', `The backup has ${d.sessions.filter(s => s.done).length} workouts and ${d.exercises.length} exercises. It replaces what is on this phone now${PH().programs.length && !d.physio ? ' — physio sessions logged in the app are not in it and will be lost' : ''}.`, 'Replace', () => {
       try { localStorage.setItem(KEY + '.before-import', JSON.stringify(db)); } catch (e) {}
-      leaveDetail(); db = d; db.physio ||= {programs: [], active: null}; addPhysioPress(); physioV5(); physioTempo(); addCableRow(); applyPics(); computeFactors(); recomputePRs(); save(); ui.tab = 'train'; render(); renderRest(); toast('Backup restored'); importPhysio();
+      leaveDetail(); db = d; db.physio ||= {programs: [], active: null}; addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); applyPics(); computeFactors(); recomputePRs(); save(); ui.tab = 'train'; render(); renderRest(); toast('Backup restored'); importPhysio();
     });
   } catch (e) { toast('That file is not a Liftbook backup'); }
 });
@@ -2288,21 +2432,17 @@ document.addEventListener('click', ev => {
     case 'more-hist': ui.histLimit += 60; render(); break;
     case 'pick': ui.pick.has(el.dataset.g) ? ui.pick.delete(el.dataset.g) : ui.pick.add(el.dataset.g); render(); break;
     case 'start': startSession(); break;
+    case 'prog': progAsk(el.dataset.p); break;
+    case 'prog-go': progStart(el.dataset.p); break;
+    case 'prog-phys': closeSheet(); phStart(el.dataset.p); break;
+    case 'swap': swapSheet(el.dataset.en); break;
+    case 'swap-to': doSwap(el); break;
     case 'add-ex': addExerciseSheet(); break;
     case 'pick-ex': {
       // an exercise from another gym becomes this gym's own copy, so the two machines keep separate histories
       const ex = getEx(el.dataset.x), g = getActive()?.gym;
       if (!ex || !g) { closeSheet(); break; }
-      if (ex.gym && ex.gym !== g) {
-        const base = ex.gym === 'other' ? ex.name.replace(/ \((Manna|Hals|FW|Greece)\)$/, '') : ex.name;
-        let mine = db.exercises.find(e => e.gym === g && e.groupId === ex.groupId && e.name.toLowerCase() === base.toLowerCase());
-        if (!mine) { mine = {...ex, id: uid(), gym: g, name: base, notes: ''}; if (ex.variants) mine.variants = ex.variants.map(v => ({...v}));
-          delete mine.machines;   // v7: machines belong to the other gym
-          // your own picture is a photo of the other gym's machine (and belongs to that exercise): the copy doesn't take it
-          for (const o of [mine, ...varsOf(mine)]) if (String(o.img).startsWith('own:')) delete o.img;
-          db.exercises.push(mine); toast(`Added ${mine.name} to ${gymName(g)}`); }
-        addEntry(mine.id);
-      } else addEntry(ex.id);
+      addEntry(ex.gym && ex.gym !== g ? gymCopy(ex, g).id : ex.id);
       break;
     }
     case 'check': {
@@ -2324,6 +2464,7 @@ document.addEventListener('click', ev => {
     case 'ex-menu': {
       const s = getActive(), i = s.entries.findIndex(e => e.id === el.dataset.en), en = s.entries[i];
       openSheet(`<h3>${esc(getEx(en.exId)?.name)}</h3>
+        <button class="opt" data-act="swap" data-en="${en.id}">⇄ Swap for another exercise (machine taken)</button>
         ${i > 0 ? `<button class="opt" data-act="move" data-en="${en.id}" data-d="-1">${ICON.up} Move earlier</button>` : ''}
         ${i < s.entries.length - 1 ? `<button class="opt" data-act="move" data-en="${en.id}" data-d="1">${ICON.down} Move later</button>` : ''}
         ${en.sets.length > 1 ? `<button class="opt" data-act="del-set" data-en="${en.id}">${ICON.trash} Remove last set</button>` : ''}
@@ -2427,6 +2568,7 @@ document.addEventListener('input', ev => {
   } else if (el.dataset.actInput === 'note') { const en = findEntry(el.dataset.en); if (en) { en.note = el.value; save(); } }
   else if (el.dataset.actInput === 'exsearch') { ui.exQuery = el.value; $('#exlist').innerHTML = exRows(); }
   else if (el.dataset.actInput === 'picksearch') { $('#picklist').innerHTML = pickList(el.value); }
+  else if (el.dataset.actInput === 'swapsearch') { const en = findEntry(el.dataset.en); if (en) $('#swaplist').innerHTML = swapList(en, el.value); }
   else if (el.dataset.actInput === 'picsearch') picResults();
 });
 document.addEventListener('keydown', ev => {
@@ -2508,7 +2650,10 @@ document.addEventListener('submit', ev => {
   if (!data.name) return;
   if (id && !getEx(id)) { closeSheet(); return; }
   if (id) {
-    const ex = getEx(id); Object.assign(ex, data);
+    const ex = getEx(id), oldName = ex.name, oldGroup = ex.groupId; Object.assign(ex, data);
+    // v14: programs refer to exercises by name: a rename (same muscle) follows into the plan
+    if (flat(oldName) !== flat(ex.name) && oldGroup === ex.groupId && !db.exercises.some(e => e !== ex && e.groupId === oldGroup && flat(e.name) === flat(oldName)))
+      for (const p of progs()) for (const sl of p.slots) for (const o of sl.opts) if (o[0] === oldGroup && flat(o[1]) === flat(oldName)) o[1] = ex.name;
     const msg = applyVariants(ex, f.get('variants') || '');
     computeFactors(); recomputePRs(); save(); closeSheet(); render(); toast(msg || 'Saved');
   }
@@ -2530,7 +2675,7 @@ document.addEventListener('visibilitychange', () => {
 // 💬 in the top bar: type or dictate feedback. It goes to the PRIVATE GitHub repo MoonMoneyDuck/app-data as
 // liftbook/feedback/<time>.md, where Claude reads it. The key (fine-grained token, app-data only) lives only in
 // localStorage 'liftbook.fbkey' — not in this public code, not in the backup file. No signal = queued, sent later.
-const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v13';
+const FB_REPO = 'MoonMoneyDuck/app-data', FB_KEY = 'liftbook.fbkey', FB_Q = 'liftbook.fbqueue', APP_V = 'v14';
 const fbQueue = () => { try { return JSON.parse(localStorage.getItem(FB_Q)) || []; } catch { return []; } };
 const fbSetQueue = q => localStorage.setItem(FB_Q, JSON.stringify(q));
 function fbContext() {
@@ -2679,7 +2824,7 @@ document.addEventListener('click', e => {
 }, true);
 
 /* ============ boot ============ */
-computeFactors(); recomputePRs(); addPhysioPress(); physioV5(); physioTempo(); addCableRow(); applyPics();
+computeFactors(); recomputePRs(); addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); applyPics();
 if (getActive() || PH().active) ui.tab = 'train';
 render(); renderRest(); checkStale(); fbFlush();
 importKeep().then(importPhysio);
