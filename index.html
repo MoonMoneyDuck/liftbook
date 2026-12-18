@@ -529,7 +529,7 @@ async function importKeep() {
   db.exercises = exercises; db.sessions = [...keep, ...mine]; db.keepV2 = true;
   if (ui.sheetOpen) closeSheet();
   if (ui.tab === 'detail') { leaveDetail(); ui.tab = 'exercises'; }
-  addCableRow(); seedPrograms(); applyPics(); computeFactors(); recomputePRs(); save(); render(); renderRest();
+  addCableRow(); seedPrograms(); physioShoulderV15(); applyPics(); computeFactors(); recomputePRs(); save(); render(); renderRest();
   toast(`Imported ${keep.length} workouts from Google Keep`);
 }
 // newest logged date per exercise (cached until the next save)
@@ -1232,36 +1232,43 @@ function addCableRow() {
     db.exercises.push({id: uid(), groupId: 'back', name: 'Cable Row', gym, notes: '', inc: 2.5, img: 'Seated_Cable_Rows'});
   db.cableRowV6 = true; save();
 }
-/* ============ v14: programs (Push A, Pull A, Push B, Pull B) ============ */
+/* ============ v14/v15: programs (Push, Pull) ============ */
 // db.programs = [{id, name, groups, note, physio, slots: [{id, sets, reps, note, opts: [[groupId, name, variant?], …]}]}].
 // A slot is one place in the workout. opts[0] is the plan, the others are swaps for when the machine is taken.
 // Options are names, found at the workout's gym when it starts (copied from another gym, or created, when missing there).
 // Entries started from a program keep `slot`; sessions keep `prog`. Shoulders + legs stay in Physio mode.
+// v15 (18 Dec 2026): the user's own plan from the physio note (Keep "Ryg", 15 Dec) — ONE Push and ONE Pull, nothing added.
+// Ids stay 'pushA'/'pullA' so the rotation and old sessions still match; Push B / Pull B are gone.
 const PROG_SEED = [
-  {id: 'pushA', name: 'Push A', groups: ['chest', 'triceps'], physio: true, note: '🩺 Shoulders first, in Physio mode: side raise + Jay Cutler shoulder press, 3 sets each.', slots: [
-    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['chest', 'Incline Press Machine'], ['chest', 'Incline Press Machine (the other one)'], ['chest', 'Machine Press'], ['chest', 'Incline Bench Press']]},
+  {id: 'pushA', name: 'Push', groups: ['chest', 'triceps'], physio: true, note: '🩺 First, in Physio mode: lateral raises + Jay Cutler shoulder press.', slots: [
     {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['chest', 'Pec Deck'], ['chest', 'Fly Machine'], ['chest', 'Cable Fly – Highest Pulley'], ['chest', 'Low Cable Fly']]},
-    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['triceps', 'Overhead Cable Extension – Low'], ['triceps', 'Triceps Extension'], ['triceps', 'Rope Pushdown']]}]},
-  {id: 'pullA', name: 'Pull A', groups: ['back', 'reardelts', 'biceps'], note: 'Width day: lats.', slots: [
+    {sets: 2, reps: '6–10', note: 'high push · 1 rep in reserve', opts: [['chest', 'Incline Press Machine'], ['chest', 'Incline Press Machine (the other one)'], ['chest', 'Incline Bench Press']]},
+    {sets: 2, reps: '6–10', note: 'normal push · 1 rep in reserve', opts: [['chest', 'Machine Press'], ['chest', 'Bench Press']]},
+    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['triceps', 'Overhead Cable Extension – Low'], ['triceps', 'Rope Pushdown'], ['triceps', 'Triceps Extension']]},
+    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['triceps', 'Triceps Extension'], ['triceps', 'Rope Pushdown'], ['triceps', 'Overhead Cable Extension – Low']]}]},
+  {id: 'pullA', name: 'Pull', groups: ['back', 'biceps'], note: 'Back + biceps.', slots: [
+    {sets: 2, reps: '8–12', note: 'mid height, elbows wide (~60°), overhand grip · 1 rep in reserve', opts: [['back', 'Cable Row'], ['back', 'Iso-Lateral High Row'], ['back', 'Chest-Supported Row'], ['back', 'Single-Arm Cable Row']]},
     {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['back', 'Pull down', 'V-grib'], ['back', 'Pull down', 'Wide grip'], ['back', 'Wide-Grip Pulldown'], ['back', 'Pulldown Variation']]},
     {sets: 2, reps: '8–12', note: '1 rep in reserve', opts: [['back', 'Iso-Lateral Low Row'], ['back', 'Iso-Lateral Row Machine'], ['back', 'Chest-Supported Row'], ['back', 'Meadows Row']]},
-    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['back', 'Straight-Arm Pulldown', 'Wide grip'], ['back', 'Straight-Arm Pulldown', 'Rope']]},
-    {sets: 2, reps: '12–20', note: '⚠ only if Nicklas says OK · last set to failure', opts: [['reardelts', 'Rear Delt Fly Machine'], ['reardelts', 'Face Pull'], ['reardelts', 'Rear Delt Fly']]},
-    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['biceps', 'Biceps Curl Machine'], ['biceps', 'Behind-the-Back Cable Curl'], ['biceps', 'Cable Hammer Curl']]}]},
-  {id: 'pushB', name: 'Push B', groups: ['chest', 'triceps'], physio: true, note: '🩺 Shoulders first, in Physio mode: side raise + Jay Cutler shoulder press, 3 sets each.', slots: [
-    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['chest', 'Machine Press'], ['chest', 'Bench Press'], ['chest', 'Incline Press Machine']]},
-    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['chest', 'Pec Deck'], ['chest', 'Fly Machine'], ['chest', 'Cable Fly – Highest Pulley'], ['chest', 'Low Cable Fly']]},
-    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['triceps', 'Triceps Extension'], ['triceps', 'Rope Pushdown'], ['triceps', 'Overhead Cable Extension – Low']]}]},
-  {id: 'pullB', name: 'Pull B', groups: ['back', 'reardelts', 'biceps', 'abs'], note: 'Thickness day: upper back + rear delts.', slots: [
-    {sets: 2, reps: '6–10', note: '1 rep in reserve', opts: [['back', 'Iso-Lateral High Row'], ['back', 'Chest-Supported Row'], ['back', 'Iso-Lateral Row Machine']]},
-    {sets: 2, reps: '8–12', note: 'mid height, elbows wide (~60°), overhand grip · 1 rep in reserve', opts: [['back', 'Cable Row'], ['back', 'Chest-Supported Row'], ['back', 'Iso-Lateral High Row'], ['back', 'Single-Arm Cable Row']]},
-    {sets: 2, reps: '12–20', note: '⚠ only if Nicklas says OK · last set to failure', opts: [['reardelts', 'Rear Delt Fly Machine'], ['reardelts', 'Face Pull'], ['reardelts', 'Rear Delt Fly']]},
-    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['biceps', 'Behind-the-Back Cable Curl'], ['biceps', 'Biceps Curl Machine'], ['biceps', 'Cable Hammer Curl']]},
-    {sets: 2, reps: '10–15', note: 'last set to failure', opts: [['abs', 'Cable Crunch'], ['abs', 'Abdominal Crunch Bench']]}]}];
+    {sets: 2, reps: '10–15', note: 'last set to failure · first to drop on a short day', opts: [['back', 'Straight-Arm Pulldown', 'Wide grip'], ['back', 'Straight-Arm Pulldown', 'Rope']]},
+    {sets: 2, reps: '6–10', note: 'last set to failure', opts: [['biceps', 'Biceps Curl Machine'], ['biceps', 'Cable Hammer Curl'], ['biceps', 'Cable Curl']]},
+    {sets: 2, reps: '8–12', note: 'last set to failure', opts: [['biceps', 'Behind-the-Back Cable Curl'], ['biceps', 'Cable Hammer Curl'], ['biceps', 'Cable Curl']]}]}];
+// seeded once per plan version: v15 replaces the v14 programs (A/B) on phones that already had them
 function seedPrograms() {
-  if (db.progV14 || readOnly) return;
-  db.programs = PROG_SEED.map(p => ({...p, groups: [...p.groups], slots: p.slots.map((sl, i) => ({id: p.id + '-' + (i + 1), ...sl, opts: sl.opts.map(o => [...o])}))}));
-  db.progV14 = true; save();
+  if (db.progV15 || readOnly) return;
+  db.programs = PROG_SEED.map(p => ({...p, groups: [...p.groups], slots: p.slots.map((sl, i) => ({id: p.id + '.' + (i + 1), ...sl, opts: sl.opts.map(o => [...o])}))}));
+  db.progV14 = db.progV15 = true; save();
+}
+// v15: the physio shoulder program is now only lateral raises (first) + the Jay Cutler shoulder press.
+// The other shoulder exercises become "old version" (hidden from sessions, history kept). Runs once the program exists.
+function physioShoulderV15() {
+  if (db.physioShV15 || readOnly) return;
+  const sh = (PH().programs || []).find(x => /shoulder|skulder/i.test(x.name)); if (!sh) return;
+  const keep = it => /^(side raise|shoulder press)/i.test(it.name);
+  for (const it of sh.items) if (!keep(it)) it.retired = true;
+  const side = sh.items.filter(it => /^side raise/i.test(it.name)), rest = sh.items.filter(it => !/^side raise/i.test(it.name));
+  sh.items = [...side, ...rest];
+  db.physioShV15 = true; save();
 }
 const progs = () => db.programs || [];
 const progOf = id => progs().find(p => p.id === id);
@@ -1644,7 +1651,7 @@ async function importPhysio() {
   if (!data || !Array.isArray(data.programs) || !data.programs.every(p => p && p.id && Array.isArray(p.items) && p.items.every(it => it && it.id && Array.isArray(it.log)))) return;
   const have = new Set(PH().programs.map(p => p.id));
   PH().programs.push(...data.programs.filter(p => !have.has(p.id)));
-  db.physioV1 = true; save(); addPhysioPress(); physioV5(); physioTempo(); applyPics();
+  db.physioV1 = true; save(); addPhysioPress(); physioV5(); physioTempo(); physioShoulderV15(); applyPics();
   if (!getActive() && !PH().active && !ui.sheetOpen && ui.tab !== 'detail') render();
   toast('Physio programs added — switch to Physio on the Train tab');
 }
@@ -2186,7 +2193,7 @@ $('#importFile').addEventListener('change', async ev => {
     if (!ok) throw new Error('bad');
     confirmSheet('Replace all data?', `The backup has ${d.sessions.filter(s => s.done).length} workouts and ${d.exercises.length} exercises. It replaces what is on this phone now${PH().programs.length && !d.physio ? ' — physio sessions logged in the app are not in it and will be lost' : ''}.`, 'Replace', () => {
       try { localStorage.setItem(KEY + '.before-import', JSON.stringify(db)); } catch (e) {}
-      leaveDetail(); db = d; db.physio ||= {programs: [], active: null}; addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); applyPics(); computeFactors(); recomputePRs(); save(); ui.tab = 'train'; render(); renderRest(); toast('Backup restored'); importPhysio();
+      leaveDetail(); db = d; db.physio ||= {programs: [], active: null}; addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); physioShoulderV15(); applyPics(); computeFactors(); recomputePRs(); save(); ui.tab = 'train'; render(); renderRest(); toast('Backup restored'); importPhysio();
     });
   } catch (e) { toast('That file is not a Liftbook backup'); }
 });
@@ -2824,7 +2831,7 @@ document.addEventListener('click', e => {
 }, true);
 
 /* ============ boot ============ */
-computeFactors(); recomputePRs(); addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); applyPics();
+computeFactors(); recomputePRs(); addPhysioPress(); physioV5(); physioTempo(); addCableRow(); seedPrograms(); physioShoulderV15(); applyPics();
 if (getActive() || PH().active) ui.tab = 'train';
 render(); renderRest(); checkStale(); fbFlush();
 importKeep().then(importPhysio);
